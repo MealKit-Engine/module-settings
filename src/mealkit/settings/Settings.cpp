@@ -83,6 +83,8 @@ const RowDef kAudioRows[] = {
     {"audio.master", RowKind::Slider, 0, 1, 0.05f, true}, {"audio.music", RowKind::Slider, 0, 1, 0.05f, true},
     {"audio.sfx", RowKind::Slider, 0, 1, 0.05f, true},    {"audio.ui", RowKind::Slider, 0, 1, 0.05f, true},
     {"audio.voice", RowKind::Slider, 0, 1, 0.05f, true},  {"audio.muteUnfocused", RowKind::Toggle},
+    {"voice.mode", RowKind::Choice},                      {"voice.inputDevice", RowKind::Choice},
+    {"voice.micVolume", RowKind::Slider, 0, 2, 0.05f, true},
 };
 const RowDef kControlRows[] = {
     {"controls.mouseSensitivity", RowKind::Slider, 0.1f, 3.0f, 0.05f},
@@ -233,6 +235,10 @@ struct Service::Impl {
             if (out.empty()) out.push_back(std::to_string(value.display.width) + " x " + std::to_string(value.display.height));
         } else if (path == "display.fpsLimit") {
             for (u32 f : kFpsChoices) out.push_back(f == 0 ? str("settings.display.fpsLimit.none") : std::to_string(f));
+        } else if (path == "voice.inputDevice") {
+            out.push_back(str("settings.voice.inputDevice.default"));
+            if (t.inputDevices)
+                for (const std::string& name : t.inputDevices()) out.push_back(name);
         } else if (path == "gameplay.language") {
             if (t.strings)
                 for (const std::string& lang : t.strings->languages()) out.push_back(label("language." + lang, lang));
@@ -258,6 +264,12 @@ struct Service::Impl {
             for (size_t i = 0; i < std::size(kFpsChoices); ++i)
                 if (kFpsChoices[i] == value.display.fpsLimit) return static_cast<int>(i);
             return 0;
+        }
+        if (path == "voice.inputDevice") {
+            const std::vector<std::string> list = choices(r);
+            for (size_t i = 1; i < list.size(); ++i)
+                if (list[i] == value.voice.inputDevice) return static_cast<int>(i);
+            return 0; // the default, also when the saved microphone is not plugged in
         }
         if (path == "gameplay.language") {
             if (!t.strings) return 0;
@@ -286,6 +298,8 @@ struct Service::Impl {
             }
         } else if (path == "display.fpsLimit") {
             value.display.fpsLimit = kFpsChoices[static_cast<size_t>(index)];
+        } else if (path == "voice.inputDevice") {
+            value.voice.inputDevice = index == 0 ? std::string() : list[static_cast<size_t>(index)];
         } else if (path == "gameplay.language") {
             const std::vector<std::string> langs = t.strings ? t.strings->languages() : std::vector<std::string>{};
             if (index < static_cast<int>(langs.size())) value.gameplay.language = langs[static_cast<size_t>(index)];
