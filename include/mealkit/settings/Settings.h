@@ -4,7 +4,6 @@
 #include "mealkit/core/Types.h"
 #include "mealkit/platform/Window.h"
 
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -125,7 +124,6 @@ public:
         ui::System* ui = nullptr;
         input::Actions* actions = nullptr;
         std::string projectLanguage = "ko";
-        std::function<std::vector<std::string>()> inputDevices; // microphones for the voice.inputDevice row (voice::Device::inputDevices); absent = only the default
     };
 
     Service();

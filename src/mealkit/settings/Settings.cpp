@@ -237,8 +237,8 @@ struct Service::Impl {
             for (u32 f : kFpsChoices) out.push_back(f == 0 ? str("settings.display.fpsLimit.none") : std::to_string(f));
         } else if (path == "voice.inputDevice") {
             out.push_back(str("settings.voice.inputDevice.default"));
-            if (t.inputDevices)
-                for (const std::string& name : t.inputDevices()) out.push_back(name);
+            if (t.audio)
+                for (const std::string& name : audio::Engine::captureDevices()) out.push_back(name);
         } else if (path == "gameplay.language") {
             if (t.strings)
                 for (const std::string& lang : t.strings->languages()) out.push_back(label("language." + lang, lang));
