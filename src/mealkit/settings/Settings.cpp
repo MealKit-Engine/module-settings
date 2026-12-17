@@ -41,7 +41,7 @@ MEALKIT_STRUCT(SettingsRowVm) {
 
 MEALKIT_VIEWMODEL(SettingsVm) {
     MEALKIT_LIST(SettingsTabVm, tabs, 8, "Tabs");
-    MEALKIT_LIST(SettingsRowVm, rows, 40, "Rows");
+    MEALKIT_LIST(SettingsRowVm, rows, 64, "Rows");
     MEALKIT_FIELD(bool, confirm, false, "Display change waits for confirmation");
     MEALKIT_FIELD(std::string, confirmText, {}, "Confirmation text");
 };
@@ -91,6 +91,7 @@ const RowDef kControlRows[] = {
     {"controls.invertY", RowKind::Toggle},
     {"controls.padSensitivity", RowKind::Slider, 0.1f, 3.0f, 0.05f},
     {"controls.padInvertY", RowKind::Toggle},
+    {"controls.toggleHolds", RowKind::Toggle},
 };
 const RowDef kGameplayRows[] = {
     {"gameplay.language", RowKind::Choice},
@@ -107,6 +108,7 @@ constexpr u32 kFpsChoices[] = {0, 30, 60, 120, 144, 240};
 struct Row {
     RowDef def;
     i32 action = -1; // key rows: input action index
+    u32 slot = 0;    // key rows: Button 0 (first entry of the device pressed), Axis/Axis2: direction
 };
 
 } // namespace
@@ -124,7 +126,11 @@ struct Service::Impl {
     bool confirming = false;
     f64 confirmLeft = 0.0;
     DisplaySettings previousDisplay;
-    i32 rebinding = -1; // input action waiting for a key
+    i32 rebinding = -1; // input action waiting for an input
+    u32 rebindSlot = 0;
+    bool rebindArmed = false; // false on the frame it starts: the click/press that started it doesn't count
+    u16 prevPadButtons = 0;
+    bool prevLeftTrigger = false, prevRightTrigger = false;
 
     const std::string& str(const std::string& key) const {
         static const std::string empty;
@@ -176,7 +182,10 @@ struct Service::Impl {
         if (t.ui) t.ui->setScale(g.uiScale);
         if (t.feedback) t.feedback->setAccessibility(g.shakeScale, g.flashScale, g.hitStop);
         const ControlSettings& c = value.controls;
-        if (t.actions) t.actions->setLookSettings(c.mouseSensitivity, c.padSensitivity, c.invertY, c.padInvertY);
+        if (t.actions) {
+            t.actions->setLookSettings(c.mouseSensitivity, c.padSensitivity, c.invertY, c.padInvertY);
+            t.actions->setToggleHolds(c.toggleHolds);
+        }
         applied = value;
     }
 
@@ -204,7 +213,7 @@ struct Service::Impl {
     void buildRows() {
         rows.clear();
         auto add = [&](const RowDef* defs, size_t n) {
-            for (size_t i = 0; i < n; ++i) rows.push_back({defs[i], -1});
+            for (size_t i = 0; i < n; ++i) rows.push_back({defs[i], -1, 0});
         };
         switch (kShownTabs[tab]) {
         case 0: add(kDisplayRows, std::size(kDisplayRows)); break;
@@ -215,8 +224,12 @@ struct Service::Impl {
             if (t.actions)
                 for (u32 i = 0; i < t.actions->count(); ++i) {
                     const std::string& id = t.actions->id(i);
-                    if (t.actions->binding(i).kind != input::ActionKind::Button || id.rfind("ui.", 0) == 0) continue;
-                    rows.push_back({{"", RowKind::Key}, static_cast<i32>(i)});
+                    const input::ActionKind kind = t.actions->binding(i).kind;
+                    if (id.rfind("ui.", 0) == 0) continue;
+                    if (kind == input::ActionKind::Button) rows.push_back({{"", RowKind::Key}, static_cast<i32>(i), 0});
+                    else if (kind == input::ActionKind::Axis || kind == input::ActionKind::Axis2) // one row per direction
+                        for (u32 d = 0; d < t.actions->slotCount(i, input::Source::Key); ++d)
+                            rows.push_back({{"", RowKind::Key}, static_cast<i32>(i), d});
                 }
             break;
         }
@@ -314,7 +327,19 @@ struct Service::Impl {
     }
 
     std::string keysText(const input::Action& a) const {
-        return a.keys.empty() && a.mouse.empty() ? str("settings.keys.none") : a.keys + (a.mouse.empty() ? "" : (a.keys.empty() ? "" : " / ") + std::string("Mouse ") + a.mouse);
+        std::string out = a.keys;
+        auto part = [&](const std::string& prefix, const std::string& v) {
+            if (v.empty()) return;
+            out += (out.empty() ? "" : " / ") + prefix + v;
+        };
+        part("Mouse ", a.mouse);
+        part("Pad ", a.pad);
+        return out.empty() ? str("settings.keys.none") : out;
+    }
+    static const char* directionKey(input::ActionKind kind, u32 slot) {
+        static const char* const axis2[] = {"settings.keys.up", "settings.keys.down", "settings.keys.left", "settings.keys.right"};
+        static const char* const axis[] = {"settings.keys.negative", "settings.keys.positive"};
+        return kind == input::ActionKind::Axis2 ? axis2[slot & 3] : axis[slot & 1];
     }
 
     void fillVm() {
@@ -333,14 +358,21 @@ struct Service::Impl {
             row.isChoice = r.def.kind == RowKind::Choice;
             row.isKey = r.def.kind == RowKind::Key;
             if (row.isKey) {
-                const input::Action& a = t.actions->binding(static_cast<u32>(r.action));
-                const std::string& id = t.actions->id(static_cast<u32>(r.action));
+                const u32 ai = static_cast<u32>(r.action);
+                const input::Action& a = t.actions->binding(ai);
+                const std::string& id = t.actions->id(ai);
                 row.label = label("action." + id, a.label.empty() ? id : a.label);
-                row.value = rebinding == r.action ? str("settings.keys.press") : keysText(a);
-                for (u32 j = 0; j < t.actions->count(); ++j) // other button actions using the same key
-                    if (static_cast<i32>(j) != r.action && !a.keys.empty() && t.actions->binding(j).keys == a.keys &&
-                        t.actions->binding(j).kind == input::ActionKind::Button && t.actions->id(j).rfind("ui.", 0) != 0)
-                        row.warning = true;
+                const bool waiting = rebinding == r.action && rebindSlot == r.slot;
+                if (a.kind == input::ActionKind::Button) {
+                    row.value = waiting ? str("settings.keys.press") : keysText(a);
+                    for (input::Source s : {input::Source::Key, input::Source::Mouse, input::Source::Pad})
+                        for (u32 k = 0; k < t.actions->slotCount(ai, s) && !row.warning; ++k) row.warning = t.actions->hasDuplicate(ai, s, k);
+                } else { // Axis / Axis2: a key per direction
+                    row.label += " - " + str(directionKey(a.kind, r.slot));
+                    const std::string e = t.actions->entry(ai, input::Source::Key, r.slot);
+                    row.value = waiting ? str("settings.keys.press") : e.empty() ? str("settings.keys.none") : e;
+                    row.warning = t.actions->hasDuplicate(ai, input::Source::Key, r.slot);
+                }
                 if (row.warning) row.value += "  " + str("settings.keys.duplicate");
                 continue;
             }
@@ -397,6 +429,20 @@ struct Service::Impl {
         change();
     }
 
+    void startRebind(i32 action, u32 slot) {
+        rebinding = action;
+        rebindSlot = slot;
+        rebindArmed = false;
+    }
+
+    // Binds `name` of `source` to the waiting slot (a swap with whatever used it) and saves
+    void finishRebind(input::Source source, const char* name) {
+        if (!name || rebinding < 0 || !t.actions) return;
+        const u32 index = static_cast<u32>(rebinding);
+        if (t.actions->assign(t.actions->id(index), source, rebindSlot, name, input::Conflict::Swap)) t.actions->saveUser();
+        rebinding = -1;
+    }
+
     void resetKeys() {
         if (!t.actions) return;
         for (u32 i = 0; i < t.actions->count(); ++i) t.actions->resetBinding(t.actions->id(i));
@@ -416,7 +462,7 @@ struct Service::Impl {
         } else if ((a.name == "settings.prev" || a.name == "settings.next") && index < rows.size()) {
             setChoice(rows[index], choiceIndex(rows[index]) + (a.name == "settings.next" ? 1 : -1));
         } else if (a.name == "settings.rebind" && index < rows.size() && rows[index].def.kind == RowKind::Key) {
-            rebinding = rows[index].action;
+            startRebind(rows[index].action, rows[index].slot);
         } else if (a.name == "settings.reset") {
             resetTab();
         } else if (a.name == "settings.keep") {
@@ -487,13 +533,16 @@ void Service::keep() { m->confirming = false; }
 void Service::revert() {
     if (m->confirming) m->revert();
 }
-void Service::rebind(i32 action) {
-    m->rebinding = m->t.actions && action >= 0 && static_cast<u32>(action) < m->t.actions->count() ? action : -1;
+void Service::rebind(i32 action, u32 slot) {
+    const bool ok = m->t.actions && action >= 0 && static_cast<u32>(action) < m->t.actions->count();
+    if (ok) m->startRebind(action, slot);
+    else m->rebinding = -1;
 }
 i32 Service::rebindingAction() const { return m->rebinding; }
+i32 Service::rebindingSlot() const { return m->rebinding < 0 ? -1 : static_cast<i32>(m->rebindSlot); }
 void Service::resetKeys() { m->resetKeys(); }
 
-void Service::update(const Input* input, f64 dt) {
+void Service::update(const Input* input, f64 dt, const PadState* pad) {
     if (m->t.ui) {
         for (const ui::Action& a : m->t.ui->actions()) {
             if (a.name == "settings.open") m->openScreen();
@@ -504,22 +553,34 @@ void Service::update(const Input* input, f64 dt) {
         m->confirmLeft -= dt;
         if (m->confirmLeft <= 0.0) m->revert(); // reverted if not confirmed
     }
-    // Key rebinding: the next key pressed (Esc cancels)
+    // Rebinding: the next key, mouse button or gamepad button pressed (Esc cancels)
     if (m->rebinding >= 0 && input && m->t.actions && static_cast<u32>(m->rebinding) < m->t.actions->count()) {
-        for (u32 vk = 1; vk < 256; ++vk) {
-            if (!input->keyPressed(static_cast<u8>(vk))) continue;
-            if (vk == key::Escape || vk == key::Enter) break; // menu keys aren't rebound
-            const char* name = input::keyName(static_cast<u8>(vk));
-            if (!name) continue;
-            const u32 index = static_cast<u32>(m->rebinding);
-            input::Action b = m->t.actions->binding(index);
-            b.keys = name;
-            m->t.actions->setBinding(m->t.actions->id(index), b);
-            m->t.actions->saveUser();
+        const u16 buttons = pad && pad->connected ? pad->buttons : 0;
+        const bool left = pad && pad->connected && pad->leftTrigger > 0.5f, right = pad && pad->connected && pad->rightTrigger > 0.5f;
+        if (!m->rebindArmed) { // the frame it started: remember what's already held
+            m->rebindArmed = true;
+        } else if (input->keyPressed(key::Escape)) {
             m->rebinding = -1;
-            break;
+        } else {
+            const bool isButton = m->t.actions->binding(static_cast<u32>(m->rebinding)).kind == input::ActionKind::Button;
+            for (u32 vk = 1; vk < 256 && m->rebinding >= 0; ++vk) {
+                if (!input->keyPressed(static_cast<u8>(vk)) || vk == key::Enter) continue; // menu keys aren't rebound
+                if (const char* name = input::keyName(static_cast<u8>(vk))) m->finishRebind(input::Source::Key, name);
+            }
+            if (isButton && m->rebinding >= 0) {
+                for (MouseButton mb : {MouseButton::Left, MouseButton::Right, MouseButton::Middle})
+                    if (m->rebinding >= 0 && input->mousePressed(mb))
+                        m->finishRebind(input::Source::Mouse, mb == MouseButton::Left ? "Left" : mb == MouseButton::Right ? "Right" : "Middle");
+                const u16 fresh = static_cast<u16>(buttons & ~m->prevPadButtons);
+                for (u32 bit = 0; bit < 16 && m->rebinding >= 0; ++bit)
+                    if (fresh & (1u << bit)) m->finishRebind(input::Source::Pad, input::padButtonName(static_cast<u16>(1u << bit)));
+                if (m->rebinding >= 0 && left && !m->prevLeftTrigger) m->finishRebind(input::Source::Pad, "LeftTrigger");
+                if (m->rebinding >= 0 && right && !m->prevRightTrigger) m->finishRebind(input::Source::Pad, "RightTrigger");
+            }
         }
-        if (input->keyPressed(key::Escape)) m->rebinding = -1;
+        m->prevPadButtons = buttons;
+        m->prevLeftTrigger = left;
+        m->prevRightTrigger = right;
     }
     if (m->open) m->fillVm();
 }

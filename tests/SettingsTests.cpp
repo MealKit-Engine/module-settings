@@ -21,6 +21,7 @@
 #include "mealkit/platform/Socket.h"
 #include "mealkit/core/Reflect.h"
 #include "mealkit/core/TextFormat.h"
+#include "mealkit/input/Actions.h"
 #include "mealkit/platform/Input.h"
 #include "mealkit/platform/Pack.h"
 #include "mealkit/platform/Paths.h"
@@ -82,6 +83,74 @@ TEST_CASE(settings, settings_service) {
         again.init({}, file);
         TEST_CHECK(!again.values().display.vsync && again.values().audio.master == 1.0f);
     }
+    setProjectRoot(oldRoot);
+}
+
+TEST_CASE(settings, settings_rebinding) {
+    const std::string oldRoot = projectRoot();
+    const std::string dir = executableDirectory() + "/test_settings_rebind";
+    createDirectories(dir + "/assets");
+    TEST_CHECK(writeTextFile(dir + "/assets/input.bindings",
+                             "@format bindings 1\n"
+                             "action move Axis2\n  keys W S A D\n"
+                             "action jump\n  keys Space\n  pad A\n"
+                             "action fire\n  keys F\n  hold true\n"));
+    removeFile(dir + "/user.bindings");
+    removeFile(dir + "/user/settings.ini");
+    setProjectRoot(dir);
+    input::Actions actions;
+    actions.setUserFile(dir + "/user.bindings");
+    actions.load();
+    settings::Service s;
+    settings::Service::Targets t;
+    t.actions = &actions;
+    s.init(t, dir + "/user/settings.ini");
+    Input in;
+    PadState pad;
+    pad.connected = true;
+
+    // A key: the frame it starts is skipped, then the next key press binds (the other devices stay)
+    s.rebind(1);
+    s.update(&in, 0.1, &pad);
+    TEST_CHECK(s.rebindingAction() == 1);
+    in.beginFrame();
+    in.setKey('K', true);
+    s.update(&in, 0.1, &pad);
+    TEST_CHECK(s.rebindingAction() == -1 && actions.binding(1).keys == "K" && actions.binding(1).pad == "A");
+    // A gamepad button
+    s.rebind(1);
+    s.update(&in, 0.1, &pad);
+    in.beginFrame();
+    pad.buttons = pad::X;
+    s.update(&in, 0.1, &pad);
+    TEST_CHECK(s.rebindingAction() == -1 && actions.binding(1).pad == "X");
+    // A move direction takes a key and swaps with the action that had it; Esc cancels
+    s.rebind(0, 1);
+    TEST_CHECK(s.rebindingSlot() == 1);
+    s.update(&in, 0.1, &pad);
+    in.beginFrame();
+    in.setKey('K', false);
+    in.setKey('F', true);
+    s.update(&in, 0.1, &pad);
+    TEST_CHECK(actions.binding(0).keys == "W F A D" && actions.binding(2).keys == "S");
+    s.rebind(0, 0);
+    s.update(&in, 0.1, &pad);
+    in.beginFrame();
+    in.setKey(key::Escape, true);
+    s.update(&in, 0.1, &pad);
+    TEST_CHECK(s.rebindingAction() == -1 && actions.binding(0).keys == "W F A D");
+    // The setting turns on toggling for `hold` actions
+    settings::Settings value = s.values();
+    value.controls.toggleHolds = true;
+    s.set(value);
+    in.beginFrame();
+    in.clear();
+    in.setKey('S', true);
+    actions.update(in, PadState{}, true, true, 0.1);
+    in.beginFrame();
+    in.setKey('S', false);
+    actions.update(in, PadState{}, true, true, 0.1);
+    TEST_CHECK(actions.down("fire"));
     setProjectRoot(oldRoot);
 }
 #endif

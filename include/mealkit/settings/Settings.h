@@ -2,6 +2,7 @@
 
 #include "mealkit/core/Reflect.h"
 #include "mealkit/core/Types.h"
+#include "mealkit/platform/Gamepad.h"
 #include "mealkit/platform/Window.h"
 
 #include <string>
@@ -84,6 +85,8 @@ MEALKIT_STRUCT(ControlSettings) {
     MEALKIT_FIELD(bool, invertY, false, "Invert mouse Y");
     MEALKIT_FIELD(f32, padSensitivity, 1.0f, "Gamepad sensitivity");
     MEALKIT_FIELD(bool, padInvertY, false, "Invert gamepad Y");
+    // Accessibility: bindings marked `hold` in input.bindings switch on/off with a press instead of being held
+    MEALKIT_FIELD(bool, toggleHolds, false, "Toggle instead of holding buttons");
 };
 
 MEALKIT_STRUCT(GameplaySettings) {
@@ -147,13 +150,17 @@ public:
     f64 confirmSecondsLeft() const;                // reverts by itself at 0
     void keep();
     void revert();
-    // The next key pressed becomes input action `action`'s key (input::Actions index; Esc and Enter cancel), saved to
-    // the player's bindings. -1: none waiting
-    void rebind(i32 action);
+    // The next input pressed becomes the binding in `slot` of input action `action` (input::Actions index; Esc cancels), saved to the
+    // player's bindings. A Button takes a key, a mouse button (Left, Right, Middle) or a gamepad button/trigger (slot = which word of
+    // that device's list); Axis/Axis2 take a key for direction `slot`. Another action already using it swaps with this one's old input.
+    // -1: none waiting
+    void rebind(i32 action, u32 slot = 0);
     i32 rebindingAction() const;
+    i32 rebindingSlot() const;
     void resetKeys(); // every action back to the project's bindings
-    // Every frame (after ui.update, before game update): settings screen actions, key rebinding input, confirmation timer
-    void update(const Input* input, f64 dt);
+    // Every frame (after ui.update, before game update): settings screen actions, rebinding input, confirmation timer.
+    // `pad` (the first gamepad) lets a gamepad button be pressed while rebinding; nullptr: keyboard and mouse only
+    void update(const Input* input, f64 dt, const PadState* pad = nullptr);
 
 private:
     struct Impl;
