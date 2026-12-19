@@ -50,7 +50,7 @@ MEALKIT_STRUCT(DisplaySettings) {
     MEALKIT_FIELD(bool, vsync, true, "Vertical sync");
     MEALKIT_FIELD(u32, fpsLimit, 0, "Frame limit (0 is none)");
     MEALKIT_FIELD(f32, renderScale, 1.0f, "Render scale");
-    MEALKIT_FIELD(GraphicsPreset, preset, GraphicsPreset::Low, "Graphics preset");
+    MEALKIT_FIELD(GraphicsPreset, preset, GraphicsPreset::High, "Graphics preset (render::Renderer::setQualityLevel: High is every feature as the project set it)");
     MEALKIT_FIELD(f32, fov, 60.0f, "Field of view (degrees)");
     MEALKIT_FIELD(f32, brightness, 1.0f, "Brightness");
     // Disabling post effects (render::PostOptions, before the scene's values)
@@ -127,6 +127,7 @@ public:
         ui::System* ui = nullptr;
         input::Actions* actions = nullptr;
         std::string projectLanguage = "ko";
+        bool lockQuality = false; // the project locks the graphics preset at High (ProjectSettings::qualityLock)
     };
 
     Service();

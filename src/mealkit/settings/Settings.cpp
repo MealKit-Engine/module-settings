@@ -150,6 +150,7 @@ struct Service::Impl {
         if (t.renderer) {
             t.renderer->setVsync(d.vsync);
             t.renderer->setRenderScale(d.renderScale); // upper limit of dynamic resolution
+            t.renderer->setQualityLevel(t.lockQuality ? 2u : static_cast<u32>(d.preset)); // GraphicsPreset Low, Medium, High = 0, 1, 2
             render::PostOptions post;
             post.bloom = d.bloom;
             post.antiAliasing = d.antiAliasing;
