@@ -84,6 +84,8 @@ const RowDef kAudioRows[] = {
     {"audio.sfx", RowKind::Slider, 0, 1, 0.05f, true},    {"audio.ui", RowKind::Slider, 0, 1, 0.05f, true},
     {"audio.voice", RowKind::Slider, 0, 1, 0.05f, true},  {"audio.muteUnfocused", RowKind::Toggle},
     {"audio.output", RowKind::Choice}, // only while sounds.events has output presets
+    {"audio.surround", RowKind::Toggle}, // only with an audio module that has it
+    {"audio.headphones", RowKind::Toggle}, // only while the game has a spatializer
     {"voice.mode", RowKind::Choice},                      {"voice.inputDevice", RowKind::Choice},
     {"voice.micVolume", RowKind::Slider, 0, 2, 0.05f, true},
 };
@@ -116,6 +118,24 @@ template <class Audio>
 std::vector<std::string> outputs(const Audio& audio) {
     if constexpr (requires { audio.outputs(); }) return audio.outputs();
     else return {};
+}
+// Speakers and headphones came with audio 0.1.9
+template <class Audio>
+void setSurround(Audio& audio, bool on) {
+    if constexpr (requires { audio.setSurround(on); }) audio.setSurround(on);
+}
+template <class Audio>
+void setHeadphones(Audio& audio, bool on) {
+    if constexpr (requires { audio.setHeadphones(on); }) audio.setHeadphones(on);
+}
+template <class Audio>
+bool hasSurround(const Audio& audio) {
+    return requires { audio.surround(); };
+}
+template <class Audio>
+bool hasSpatializer(const Audio& audio) {
+    if constexpr (requires { audio.hasSpatializer(); }) return audio.hasSpatializer();
+    else return false;
 }
 #endif
 
@@ -189,6 +209,8 @@ struct Service::Impl {
             t.audio->setBusVolume("voice", a.voice);
             // Only the player's own change: another setting must not undo a preset that a tool or the game turned on
             if (force || a.output != applied.audio.output) setOutput(*t.audio, a.output);
+            if (force || a.surround != applied.audio.surround) setSurround(*t.audio, a.surround);
+            if (force || a.headphones != applied.audio.headphones) setHeadphones(*t.audio, a.headphones);
         }
 #endif
         const GameplaySettings& g = value.gameplay;
@@ -227,11 +249,20 @@ struct Service::Impl {
 
     // ---------------------------------------------------------------- Rows
 
+    bool shown(std::string_view path) const { // rows that would do nothing are left out
+        if (path == "audio.output") return !outputPresets().empty();
+#if MEALKIT_HAS_AUDIO
+        if (path == "audio.surround") return t.audio && hasSurround(*t.audio);
+        if (path == "audio.headphones") return t.audio && hasSpatializer(*t.audio);
+#endif
+        return true;
+    }
+
     void buildRows() {
         rows.clear();
         auto add = [&](const RowDef* defs, size_t n) {
             for (size_t i = 0; i < n; ++i)
-                if (std::string_view(defs[i].path) != "audio.output" || !outputPresets().empty()) rows.push_back({defs[i], -1, 0});
+                if (shown(defs[i].path)) rows.push_back({defs[i], -1, 0});
         };
         switch (kShownTabs[tab]) {
         case 0: add(kDisplayRows, std::size(kDisplayRows)); break;

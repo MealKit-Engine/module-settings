@@ -72,6 +72,9 @@ MEALKIT_STRUCT(AudioSettings) {
     // Applied like the volumes (audio 0.1.6 on; an older engine only keeps it). The standard settings screen has a row for it when the project has
     // output presets (audio::Engine::outputs())
     MEALKIT_FIELD(std::string, output, {}, "Output preset, a snapshot of sounds.events (headphones, TV, night; empty is none)");
+    // Audio 0.1.9 on. A change of surround opens the sound device again; the row for headphones is only there when the game has a spatializer
+    MEALKIT_FIELD(bool, surround, false, "Surround (5.1 or 7.1 when the device has it; off is stereo)");
+    MEALKIT_FIELD(bool, headphones, false, "3D sound for headphones (HRTF)");
 };
 
 MEALKIT_ENUM(VoiceModeSetting, u8, Off, PushToTalk, Activation); // voice::TalkMode order

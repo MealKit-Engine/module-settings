@@ -115,7 +115,50 @@ TEST_CASE(settings, settings_audio_output) {
     TEST_CHECK(read().audio.output == "night" && !read().gameplay.subtitles);
 }
 
+// Surround and 3D sound for headphones are off until the player turns them on, also with a file from before them
+TEST_CASE(settings, settings_audio_speakers) {
+    const std::string file = executableDirectory() + "/test_settings_speakers/settings.ini";
+    createDirectories(parentDirectory(file));
+    TEST_CHECK(writeTextFile(file, "@format settings 1\naudio.master 0.5\n"));
+    settings::Service s;
+    s.init({}, file);
+    TEST_CHECK(!s.values().audio.surround && !s.values().audio.headphones && s.values().audio.master == 0.5f);
+    settings::Settings value = s.values();
+    value.audio.surround = value.audio.headphones = true;
+    s.set(value);
+    settings::Service again;
+    again.init({}, file);
+    TEST_CHECK(again.values().audio.surround && again.values().audio.headphones && again.values().audio.master == 0.5f);
+}
+
 #if MEALKIT_HAS_AUDIO && MEALKIT_TEST_FRONT
+// A change opens the device again and ends the sounds that play. Any other setting must not
+template <class Audio>
+void checkSpeakersApplied(Audio& audio) {
+    if constexpr (requires { audio.setSurround(true); }) {
+        TEST_CHECK(audio.init({4, true, true})); // no device
+        settings::Service s;
+        settings::Service::Targets t;
+        t.audio = &audio;
+        s.init(t, {});
+        TEST_CHECK(!audio.surround() && !audio.headphones());
+        settings::Settings value = s.values();
+        value.audio.surround = value.audio.headphones = true;
+        value.audio.sfx = 0.25f;
+        s.set(value);
+        TEST_CHECK(audio.surround() && audio.headphones() && audio.busVolume("sfx") == 0.25f);
+        audio.setSurround(false); // not by the player: it stays when something else changes
+        value.audio.sfx = 0.5f;
+        s.set(value);
+        TEST_CHECK(!audio.surround() && audio.busVolume("sfx") == 0.5f);
+    }
+}
+
+TEST_CASE(settings, settings_audio_speakers_applied) {
+    audio::Engine audio;
+    checkSpeakersApplied(audio);
+}
+
 // The preset reaches the audio engine, at the start and when it changes. Nothing to check with an audio module before output presets
 template <class Audio>
 void checkOutputApplied(Audio& audio) {
