@@ -228,7 +228,12 @@ struct Service::Impl {
         const GameplaySettings& g = value.gameplay;
         const std::string lang = g.language.empty() ? t.projectLanguage : g.language;
 #if MEALKIT_HAS_AUDIO
-        if (const std::string& voice = g.voiceLanguage.empty() ? lang : g.voiceLanguage; t.audio && (force || voice != appliedVoice)) {
+        std::string voice = lang;
+        if (t.audio && !g.voiceLanguage.empty()) { // a saved language whose folder is gone stays saved, and is as the text meanwhile
+            const std::vector<std::string> all = voiceLanguages(*t.audio);
+            if (std::find(all.begin(), all.end(), g.voiceLanguage) != all.end()) voice = g.voiceLanguage;
+        }
+        if (t.audio && (force || voice != appliedVoice)) {
             setLanguage(*t.audio, voice, t.projectLanguage);
             appliedVoice = voice;
         }

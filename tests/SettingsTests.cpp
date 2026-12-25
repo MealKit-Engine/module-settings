@@ -216,6 +216,11 @@ void checkVoiceLanguage(Audio& audio, bool two) {
         value.gameplay.language = "en";
         s.set(value);
         TEST_CHECK(audio.language() == "en" && audio.fallbackLanguage() == "ko");
+        value.gameplay.voiceLanguage = "fr"; // no folder (any more): as the text, and the choice is kept
+        s.set(value);
+        TEST_CHECK(audio.language() == "en" && s.values().gameplay.voiceLanguage == "fr");
+        value.gameplay.voiceLanguage.clear();
+        s.set(value);
         s.open();
         const auto press = [&](const char* node) {
             sys.update({}, {0, 0, 1000, 1000}, 0.016);
