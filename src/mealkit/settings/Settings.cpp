@@ -83,6 +83,7 @@ const RowDef kAudioRows[] = {
     {"audio.master", RowKind::Slider, 0, 1, 0.05f, true}, {"audio.music", RowKind::Slider, 0, 1, 0.05f, true},
     {"audio.sfx", RowKind::Slider, 0, 1, 0.05f, true},    {"audio.ui", RowKind::Slider, 0, 1, 0.05f, true},
     {"audio.voice", RowKind::Slider, 0, 1, 0.05f, true},  {"audio.muteUnfocused", RowKind::Toggle},
+    {"audio.output", RowKind::Choice}, // only while sounds.events has output presets
     {"voice.mode", RowKind::Choice},                      {"voice.inputDevice", RowKind::Choice},
     {"voice.micVolume", RowKind::Slider, 0, 2, 0.05f, true},
 };
@@ -104,6 +105,19 @@ const RowDef kGameplayRows[] = {
     {"gameplay.colorBlind", RowKind::Choice},
 };
 constexpr u32 kFpsChoices[] = {0, 30, 60, 120, 144, 240};
+
+#if MEALKIT_HAS_AUDIO
+// Output presets came with audio 0.1.6. An older audio module plays without them
+template <class Audio>
+void setOutput(Audio& audio, const std::string& name) {
+    if constexpr (requires { audio.setOutput(name); }) audio.setOutput(name);
+}
+template <class Audio>
+std::vector<std::string> outputs(const Audio& audio) {
+    if constexpr (requires { audio.outputs(); }) return audio.outputs();
+    else return {};
+}
+#endif
 
 struct Row {
     RowDef def;
@@ -173,6 +187,8 @@ struct Service::Impl {
             t.audio->setBusVolume("sfx", a.sfx);
             t.audio->setBusVolume("ui", a.ui);
             t.audio->setBusVolume("voice", a.voice);
+            // Only the player's own change: another setting must not undo a preset that a tool or the game turned on
+            if (force || a.output != applied.audio.output) setOutput(*t.audio, a.output);
         }
 #endif
         const GameplaySettings& g = value.gameplay;
@@ -214,7 +230,8 @@ struct Service::Impl {
     void buildRows() {
         rows.clear();
         auto add = [&](const RowDef* defs, size_t n) {
-            for (size_t i = 0; i < n; ++i) rows.push_back({defs[i], -1, 0});
+            for (size_t i = 0; i < n; ++i)
+                if (std::string_view(defs[i].path) != "audio.output" || !outputPresets().empty()) rows.push_back({defs[i], -1, 0});
         };
         switch (kShownTabs[tab]) {
         case 0: add(kDisplayRows, std::size(kDisplayRows)); break;
@@ -240,6 +257,13 @@ struct Service::Impl {
         return reflect::resolvePath(reflect::typeOf<Settings>(), &value, path, v, data);
     }
 
+    std::vector<std::string> outputPresets() const {
+#if MEALKIT_HAS_AUDIO
+        if (t.audio) return outputs(*t.audio);
+#endif
+        return {};
+    }
+
     std::vector<std::string> choices(const Row& r) {
         std::vector<std::string> out;
         const std::string path = r.def.path;
@@ -249,6 +273,9 @@ struct Service::Impl {
             if (out.empty()) out.push_back(std::to_string(value.display.width) + " x " + std::to_string(value.display.height));
         } else if (path == "display.fpsLimit") {
             for (u32 f : kFpsChoices) out.push_back(f == 0 ? str("settings.display.fpsLimit.none") : std::to_string(f));
+        } else if (path == "audio.output") {
+            out.push_back(str("settings.audio.output.none"));
+            for (const std::string& name : outputPresets()) out.push_back(label("settings.audio.output." + name, name));
         } else if (path == "voice.inputDevice") {
             out.push_back(str("settings.voice.inputDevice.default"));
 #if MEALKIT_HAS_AUDIO
@@ -280,6 +307,12 @@ struct Service::Impl {
             for (size_t i = 0; i < std::size(kFpsChoices); ++i)
                 if (kFpsChoices[i] == value.display.fpsLimit) return static_cast<int>(i);
             return 0;
+        }
+        if (path == "audio.output") {
+            const std::vector<std::string> names = outputPresets();
+            for (size_t i = 0; i < names.size(); ++i)
+                if (names[i] == value.audio.output) return static_cast<int>(i) + 1;
+            return 0; // none, also when the saved preset is gone from the file
         }
         if (path == "voice.inputDevice") {
             const std::vector<std::string> list = choices(r);
@@ -314,6 +347,9 @@ struct Service::Impl {
             }
         } else if (path == "display.fpsLimit") {
             value.display.fpsLimit = kFpsChoices[static_cast<size_t>(index)];
+        } else if (path == "audio.output") {
+            const std::vector<std::string> names = outputPresets();
+            value.audio.output = index == 0 ? std::string() : names[static_cast<size_t>(index) - 1];
         } else if (path == "voice.inputDevice") {
             value.voice.inputDevice = index == 0 ? std::string() : list[static_cast<size_t>(index)];
         } else if (path == "gameplay.language") {

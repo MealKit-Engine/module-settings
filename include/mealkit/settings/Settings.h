@@ -69,6 +69,9 @@ MEALKIT_STRUCT(AudioSettings) {
     MEALKIT_FIELD(f32, ui, 1.0f, "Interface volume");
     MEALKIT_FIELD(f32, voice, 1.0f, "Voice volume");
     MEALKIT_FIELD(bool, muteUnfocused, true, "Mute when the window is in the background");
+    // Applied like the volumes (audio 0.1.6 on; an older engine only keeps it). The standard settings screen has a row for it when the project has
+    // output presets (audio::Engine::outputs())
+    MEALKIT_FIELD(std::string, output, {}, "Output preset, a snapshot of sounds.events (headphones, TV, night; empty is none)");
 };
 
 MEALKIT_ENUM(VoiceModeSetting, u8, Off, PushToTalk, Activation); // voice::TalkMode order

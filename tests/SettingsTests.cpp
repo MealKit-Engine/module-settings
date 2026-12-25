@@ -26,6 +26,9 @@
 #include "mealkit/platform/Pack.h"
 #include "mealkit/platform/Paths.h"
 #if MEALKIT_TEST_UI
+#if MEALKIT_HAS_AUDIO
+#include "mealkit/audio/Audio.h"
+#endif
 #include "mealkit/settings/Settings.h"
 #include "mealkit/ui/Document.h"
 #include "mealkit/ui/Ui.h"
@@ -85,6 +88,119 @@ TEST_CASE(settings, settings_service) {
     }
     setProjectRoot(oldRoot);
 }
+
+// The output preset is saved and read back, and a file from before it or from a later version still loads
+TEST_CASE(settings, settings_audio_output) {
+    const std::string file = executableDirectory() + "/test_settings_output/settings.ini";
+    createDirectories(parentDirectory(file));
+    const auto read = [&] {
+        settings::Service s;
+        s.init({}, file);
+        return s.values();
+    };
+    TEST_CHECK(writeTextFile(file, "@format settings 1\naudio.master 0.5\naudio.muteUnfocused false\n")); // before it: none
+    TEST_CHECK(read().audio.output.empty() && read().audio.master == 0.5f && !read().audio.muteUnfocused);
+    for (const char* name : {"night", "Living room TV", ""}) {
+        {
+            settings::Service s;
+            s.init({}, file);
+            settings::Settings value = s.values();
+            value.audio.output = name;
+            s.set(value);
+        }
+        TEST_CHECK(read().audio.output == name && read().audio.master == 0.5f && read().voice.inputDevice.empty());
+    }
+    // A line this version doesn't know is skipped, the ones around it are read
+    TEST_CHECK(writeTextFile(file, "@format settings 1\naudio.output night\naudio.fromLater 3\ngameplay.subtitles false\n"));
+    TEST_CHECK(read().audio.output == "night" && !read().gameplay.subtitles);
+}
+
+#if MEALKIT_HAS_AUDIO && MEALKIT_TEST_FRONT
+// The preset reaches the audio engine, at the start and when it changes. Nothing to check with an audio module before output presets
+template <class Audio>
+void checkOutputApplied(Audio& audio) {
+    if constexpr (requires { audio.output(); }) {
+        const std::string file = executableDirectory() + "/test_settings_output/applied.ini";
+        createDirectories(parentDirectory(file));
+        TEST_CHECK(writeTextFile(file, "@format settings 1\naudio.output night\naudio.sfx 0.5\n"));
+        TEST_CHECK(audio.init({4, true, true})); // no device
+        settings::Service s;
+        settings::Service::Targets t;
+        t.audio = &audio;
+        s.init(t, file);
+        TEST_CHECK(audio.output() == "night" && audio.busVolume("sfx") == 0.5f);
+        settings::Settings value = s.values();
+        value.audio.output.clear();
+        s.set(value);
+        TEST_CHECK(audio.output().empty() && audio.busVolume("sfx") == 0.5f);
+        audio.setOutput("night"); // a tool or the game; another setting leaves it
+        value.audio.sfx = 0.25f;
+        s.set(value);
+        TEST_CHECK(audio.output() == "night" && audio.busVolume("sfx") == 0.25f);
+    }
+}
+
+TEST_CASE(settings, settings_audio_output_applied) {
+    audio::Engine audio;
+    checkOutputApplied(audio);
+}
+
+// The row on the audio tab: none first, then the presets of sounds.events. Without presets, or with an audio module before them, there is no row
+template <class Audio>
+void checkOutputRow(Audio& audio, bool presets) {
+    const std::string dir = projectRoot();
+    TEST_CHECK(writeTextFile(dir + "/assets/sounds.events", presets ? "@format audio-events 3\n\nsnapshot pause\n\nsnapshot tv\noutput true\n\nsnapshot night\noutput true\n"
+                                                                    : "@format audio-events 2\n\nsnapshot pause\n"));
+    TEST_CHECK(audio.init({4, true, true})); // no device
+    ui::System sys;
+    sys.init(nullptr, nullptr);
+    settings::Service s;
+    settings::Service::Targets t;
+    t.ui = &sys;
+    t.audio = &audio;
+    s.init(t, {});
+    s.open();
+    const auto press = [&](const char* node) {
+        sys.update({}, {0, 0, 1000, 1000}, 0.016);
+        sys.layout({0, 0, 1000, 1000});
+        const bool pressed = sys.press(1, node);
+        s.update(nullptr, 0.016);
+        return pressed;
+    };
+    TEST_CHECK(press("tab#1")); // the first choice of this tab is the output preset when there is one, the voice mode otherwise
+    bool row = false;
+    if constexpr (requires { audio.output(); }) {
+        row = presets;
+        if (row) {
+            TEST_CHECK(press("next") && s.values().audio.output == "tv" && audio.output() == "tv");
+            TEST_CHECK(press("next") && s.values().audio.output == "night" && audio.output() == "night");
+            TEST_CHECK(press("next") && s.values().audio.output.empty() && audio.output().empty()); // round to none
+        }
+    }
+    TEST_CHECK(s.values().voice.mode == settings::Settings{}.voice.mode);
+    if (!row) TEST_CHECK(press("next") && s.values().audio.output.empty() && s.values().voice.mode != settings::Settings{}.voice.mode);
+}
+
+TEST_CASE(settings, settings_audio_output_row) {
+    const std::string oldRoot = projectRoot();
+    const std::string dir = executableDirectory() + "/test_settings_output_row";
+    createDirectories(dir + "/assets/ui");
+    TEST_CHECK(writeTextFile(dir + "/assets/ui/settings.ui",
+                             "board settings 1000 1000\n"
+                             "  frame tabs\n    size 1000 40\n    layout row\n    list tabs\n"
+                             "    frame tab\n      size 100 40\n      button settings.tab\n    end\n  end\n"
+                             "  frame rows\n    pos 0 50\n    size 1000 hug\n    layout column\n    list rows\n"
+                             "    frame row\n      size 1000 40\n      frame next\n        size 40 40\n        visible isChoice\n"
+                             "        button settings.next\n      end\n    end\n  end\n"
+                             "end\n"));
+    setProjectRoot(dir);
+    for (const bool presets : {true, false}) {
+        audio::Engine audio;
+        checkOutputRow(audio, presets);
+    }
+    setProjectRoot(oldRoot);
+}
+#endif
 
 TEST_CASE(settings, settings_rebinding) {
     const std::string oldRoot = projectRoot();
