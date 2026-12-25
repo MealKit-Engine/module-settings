@@ -98,6 +98,8 @@ MEALKIT_STRUCT(ControlSettings) {
 MEALKIT_STRUCT(GameplaySettings) {
     MEALKIT_FIELD(std::string, language, {}, "Language (empty is the project default)");
     MEALKIT_FIELD(f32, uiScale, 1.0f, "Interface scale");
+    // Audio 0.1.10 on. The standard settings screen has a row for it when assets/voices/ has two languages or more
+    MEALKIT_FIELD(std::string, voiceLanguage, {}, "Voice language (empty follows the text)");
     MEALKIT_FIELD(bool, subtitles, true, "Subtitles");
     // Accessibility: reduce or turn off the feedback table's shake/flash (screen color)/hitstop (view only, unrelated to the simulation)
     MEALKIT_FIELD(f32, shakeScale, 1.0f, "Screen shake");

@@ -188,6 +188,65 @@ TEST_CASE(settings, settings_audio_output_applied) {
     checkOutputApplied(audio);
 }
 
+// A settings screen with only what the tests press: the tabs, and "next" on a row with choices
+constexpr const char* kRowsScreen =
+    "board settings 1000 1000\n"
+    "  frame tabs\n    size 1000 40\n    layout row\n    list tabs\n"
+    "    frame tab\n      size 100 40\n      button settings.tab\n    end\n  end\n"
+    "  frame rows\n    pos 0 50\n    size 1000 hug\n    layout column\n    list rows\n"
+    "    frame row\n      size 1000 40\n      frame next\n        size 40 40\n        visible isChoice\n"
+    "        button settings.next\n      end\n    end\n  end\n"
+    "end\n";
+
+// The language of the voices follows the text unless the player chose one. Its row needs recordings in two languages, and audio 0.1.10
+template <class Audio>
+void checkVoiceLanguage(Audio& audio, bool two) {
+    if constexpr (requires { audio.voiceLanguages(); }) {
+        TEST_CHECK(audio.init({4, true, true})); // no device
+        ui::System sys;
+        sys.init(nullptr, nullptr);
+        settings::Service s;
+        settings::Service::Targets t;
+        t.ui = &sys;
+        t.audio = &audio;
+        t.projectLanguage = "ko";
+        s.init(t, {});
+        TEST_CHECK(audio.language() == "ko");
+        settings::Settings value = s.values();
+        value.gameplay.language = "en";
+        s.set(value);
+        TEST_CHECK(audio.language() == "en" && audio.fallbackLanguage() == "ko");
+        s.open();
+        const auto press = [&](const char* node) {
+            sys.update({}, {0, 0, 1000, 1000}, 0.016);
+            sys.layout({0, 0, 1000, 1000});
+            const bool pressed = sys.press(1, node);
+            s.update(nullptr, 0.016);
+            return pressed;
+        };
+        TEST_CHECK(press("tab#4") && press("next#1")); // the second choice of this tab, after the language of the text
+        TEST_CHECK(s.values().gameplay.voiceLanguage == (two ? "en" : ""));
+        if (!two) return;
+        TEST_CHECK(press("next#1") && s.values().gameplay.voiceLanguage == "ko" && audio.language() == "ko");
+        TEST_CHECK(press("next#1") && s.values().gameplay.voiceLanguage.empty() && audio.language() == "en"); // round to "like the text"
+    }
+}
+
+TEST_CASE(settings, settings_voice_language) {
+    const std::string oldRoot = projectRoot();
+    for (const bool two : {false, true}) {
+        const std::string dir = executableDirectory() + (two ? "/test_settings_voices_two" : "/test_settings_voices_one");
+        createDirectories(dir + "/assets/ui");
+        createDirectories(dir + "/assets/voices/en");
+        if (two) createDirectories(dir + "/assets/voices/ko");
+        TEST_CHECK(writeTextFile(dir + "/assets/ui/settings.ui", kRowsScreen));
+        setProjectRoot(dir);
+        audio::Engine audio;
+        checkVoiceLanguage(audio, two);
+    }
+    setProjectRoot(oldRoot);
+}
+
 // The row on the audio tab: none first, then the presets of sounds.events. Without presets, or with an audio module before them, there is no row
 template <class Audio>
 void checkOutputRow(Audio& audio, bool presets) {
@@ -228,14 +287,7 @@ TEST_CASE(settings, settings_audio_output_row) {
     const std::string oldRoot = projectRoot();
     const std::string dir = executableDirectory() + "/test_settings_output_row";
     createDirectories(dir + "/assets/ui");
-    TEST_CHECK(writeTextFile(dir + "/assets/ui/settings.ui",
-                             "board settings 1000 1000\n"
-                             "  frame tabs\n    size 1000 40\n    layout row\n    list tabs\n"
-                             "    frame tab\n      size 100 40\n      button settings.tab\n    end\n  end\n"
-                             "  frame rows\n    pos 0 50\n    size 1000 hug\n    layout column\n    list rows\n"
-                             "    frame row\n      size 1000 40\n      frame next\n        size 40 40\n        visible isChoice\n"
-                             "        button settings.next\n      end\n    end\n  end\n"
-                             "end\n"));
+    TEST_CHECK(writeTextFile(dir + "/assets/ui/settings.ui", kRowsScreen));
     setProjectRoot(dir);
     for (const bool presets : {true, false}) {
         audio::Engine audio;

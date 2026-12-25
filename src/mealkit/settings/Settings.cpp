@@ -98,6 +98,7 @@ const RowDef kControlRows[] = {
 };
 const RowDef kGameplayRows[] = {
     {"gameplay.language", RowKind::Choice},
+    {"gameplay.voiceLanguage", RowKind::Choice}, // only with voices in two languages or more
     {"gameplay.uiScale", RowKind::Slider, 0.5f, 2.0f, 0.05f, true},
     {"gameplay.subtitles", RowKind::Toggle},
     {"gameplay.shakeScale", RowKind::Slider, 0.0f, 1.0f, 0.05f, true},
@@ -117,6 +118,16 @@ void setOutput(Audio& audio, const std::string& name) {
 template <class Audio>
 std::vector<std::string> outputs(const Audio& audio) {
     if constexpr (requires { audio.outputs(); }) return audio.outputs();
+    else return {};
+}
+// Voices in several languages came with audio 0.1.10
+template <class Audio>
+void setLanguage(Audio& audio, const std::string& language, const std::string& fallback) {
+    if constexpr (requires { audio.setLanguage(language, fallback); }) audio.setLanguage(language, fallback);
+}
+template <class Audio>
+std::vector<std::string> voiceLanguages(const Audio& audio) {
+    if constexpr (requires { audio.voiceLanguages(); }) return audio.voiceLanguages();
     else return {};
 }
 // Speakers and headphones came with audio 0.1.9
@@ -151,6 +162,7 @@ struct Service::Impl {
     Targets t;
     std::string file;
     Settings value, applied;
+    std::string appliedVoice; // language of the voices
     bool open = false;
     ui::ScreenId screen = ui::kNoScreen;
     SettingsVm vm;
@@ -214,8 +226,14 @@ struct Service::Impl {
         }
 #endif
         const GameplaySettings& g = value.gameplay;
+        const std::string lang = g.language.empty() ? t.projectLanguage : g.language;
+#if MEALKIT_HAS_AUDIO
+        if (const std::string& voice = g.voiceLanguage.empty() ? lang : g.voiceLanguage; t.audio && (force || voice != appliedVoice)) {
+            setLanguage(*t.audio, voice, t.projectLanguage);
+            appliedVoice = voice;
+        }
+#endif
         if (t.strings) {
-            const std::string lang = g.language.empty() ? t.projectLanguage : g.language;
             if (lang != t.strings->language()) t.strings->load(lang, t.projectLanguage);
         }
         if (t.ui) t.ui->setScale(g.uiScale);
@@ -251,6 +269,7 @@ struct Service::Impl {
 
     bool shown(std::string_view path) const { // rows that would do nothing are left out
         if (path == "audio.output") return !outputPresets().empty();
+        if (path == "gameplay.voiceLanguage") return voices().size() > 1;
 #if MEALKIT_HAS_AUDIO
         if (path == "audio.surround") return t.audio && hasSurround(*t.audio);
         if (path == "audio.headphones") return t.audio && hasSpatializer(*t.audio);
@@ -295,6 +314,13 @@ struct Service::Impl {
         return {};
     }
 
+    std::vector<std::string> voices() const { // languages
+#if MEALKIT_HAS_AUDIO
+        if (t.audio) return voiceLanguages(*t.audio);
+#endif
+        return {};
+    }
+
     std::vector<std::string> choices(const Row& r) {
         std::vector<std::string> out;
         const std::string path = r.def.path;
@@ -316,6 +342,9 @@ struct Service::Impl {
         } else if (path == "gameplay.language") {
             if (t.strings)
                 for (const std::string& lang : t.strings->languages()) out.push_back(label("language." + lang, lang));
+        } else if (path == "gameplay.voiceLanguage") {
+            out.push_back(str("settings.gameplay.voiceLanguage.text"));
+            for (const std::string& lang : voices()) out.push_back(label("language." + lang, lang));
         } else {
             const reflect::ValueInfo* v = nullptr;
             void* data = nullptr;
@@ -359,6 +388,12 @@ struct Service::Impl {
                 if (langs[i] == cur) return static_cast<int>(i);
             return 0;
         }
+        if (path == "gameplay.voiceLanguage") {
+            const std::vector<std::string> langs = voices();
+            for (size_t i = 0; i < langs.size(); ++i)
+                if (langs[i] == value.gameplay.voiceLanguage) return static_cast<int>(i) + 1;
+            return 0; // like the text, also when the folder is gone
+        }
         const reflect::ValueInfo* v = nullptr;
         void* data = nullptr;
         return resolve(r.def.path, v, data) ? static_cast<int>(*static_cast<u8*>(data)) : 0;
@@ -386,6 +421,9 @@ struct Service::Impl {
         } else if (path == "gameplay.language") {
             const std::vector<std::string> langs = t.strings ? t.strings->languages() : std::vector<std::string>{};
             if (index < static_cast<int>(langs.size())) value.gameplay.language = langs[static_cast<size_t>(index)];
+        } else if (path == "gameplay.voiceLanguage") {
+            const std::vector<std::string> langs = voices();
+            value.gameplay.voiceLanguage = index == 0 || index > static_cast<int>(langs.size()) ? std::string() : langs[static_cast<size_t>(index) - 1];
         } else {
             const reflect::ValueInfo* v = nullptr;
             void* data = nullptr;
