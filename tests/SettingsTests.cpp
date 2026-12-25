@@ -29,6 +29,7 @@
 #if MEALKIT_HAS_AUDIO
 #include "mealkit/audio/Audio.h"
 #endif
+#include "mealkit/loc/Strings.h"
 #include "mealkit/settings/Settings.h"
 #include "mealkit/ui/Document.h"
 #include "mealkit/ui/Ui.h"
@@ -301,6 +302,55 @@ TEST_CASE(settings, settings_audio_output_row) {
     setProjectRoot(oldRoot);
 }
 #endif
+
+// The accessibility rows appear when the game has a text for them, and reach the UI
+TEST_CASE(settings, settings_accessibility) {
+    const std::string oldRoot = projectRoot();
+    const std::string dir = executableDirectory() + "/test_settings_access";
+    createDirectories(dir + "/assets/ui");
+    createDirectories(dir + "/assets/strings");
+    TEST_CHECK(writeTextFile(dir + "/assets/ui/settings.ui",
+                             "board settings 1000 1000\n"
+                             "  frame tabs\n    size 1000 hug\n    layout row\n    list tabs\n"
+                             "    frame tab\n      size 100 40\n      button settings.tab\n    end\n  end\n"
+                             "  frame rows\n    pos 0 100\n    size 1000 hug\n    layout column\n    list rows\n    frame row\n      size 1000 40\n    end\n  end\nend\n"));
+    setProjectRoot(dir);
+    u32 shown[2] = {};
+    for (int with = 0; with < 2; ++with) {
+        removeFile(dir + "/user/settings.ini");
+        TEST_CHECK(writeTextFile(dir + "/assets/strings/en.txt", with ? "settings.gameplay.textScale = Text size\nsettings.gameplay.reducedMotion = Less motion\n"
+                                                                      : "settings.gameplay.uiScale = Interface size\n"));
+        loc::Strings strings;
+        strings.load("en", "en");
+        ui::System sys;
+        sys.init(nullptr, &strings);
+        settings::Service s;
+        settings::Service::Targets t;
+        t.ui = &sys;
+        t.strings = &strings;
+        t.projectLanguage = "en";
+        s.init(t, dir + "/user/settings.ini");
+        s.open();
+        sys.layout({0, 0, 1000, 1000});
+        const ui::ScreenId screen = sys.screens().front();
+        const reflect::View vm = sys.viewModel(screen);
+        const auto count = [&](const char* field) {
+            const reflect::ValueInfo* info = nullptr;
+            void* data = nullptr;
+            return reflect::resolvePath(*vm.type, const_cast<void*>(vm.data), field, info, data) ? *static_cast<u32*>(data) : 0u;
+        };
+        TEST_CHECK(sys.press(screen, "tab#" + std::to_string(count("tabsCount") - 1))); // the last tab is gameplay
+        s.update(nullptr, 0.0);
+        shown[with] = count("rowsCount");
+        settings::Settings value = s.values();
+        value.gameplay.textScale = 1.5f;
+        value.gameplay.reducedMotion = true;
+        s.set(value);
+        TEST_CHECK(sys.runtime().textScale() == 1.5f && sys.runtime().reducedMotion());
+    }
+    TEST_CHECK(shown[0] > 0 && shown[1] == shown[0] + 2);
+    setProjectRoot(oldRoot);
+}
 
 TEST_CASE(settings, settings_rebinding) {
     const std::string oldRoot = projectRoot();

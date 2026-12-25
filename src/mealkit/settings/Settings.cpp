@@ -55,6 +55,7 @@ struct RowDef {
     RowKind kind;
     f32 min = 0, max = 1, step = 0.05f;
     bool percent = false;
+    bool optional = false; // shown only when the game's string tables have a text for it: a game made before the row stays as it was
 };
 
 constexpr const char* kTabs[] = {"display", "audio", "controls", "keys", "gameplay"}; // tab ids (the switches below)
@@ -100,6 +101,10 @@ const RowDef kGameplayRows[] = {
     {"gameplay.language", RowKind::Choice},
     {"gameplay.voiceLanguage", RowKind::Choice}, // only with voices in two languages or more
     {"gameplay.uiScale", RowKind::Slider, 0.5f, 2.0f, 0.05f, true},
+    {"gameplay.textScale", RowKind::Slider, 0.8f, 2.0f, 0.05f, true, true},
+    {"gameplay.reducedMotion", RowKind::Toggle, 0, 1, 0, false, true},
+    {"gameplay.highContrast", RowKind::Toggle, 0, 1, 0, false, true},
+    {"gameplay.screenReader", RowKind::Toggle, 0, 1, 0, false, true},
     {"gameplay.subtitles", RowKind::Toggle},
     {"gameplay.shakeScale", RowKind::Slider, 0.0f, 1.0f, 0.05f, true},
     {"gameplay.flashScale", RowKind::Slider, 0.0f, 1.0f, 0.05f, true},
@@ -241,7 +246,13 @@ struct Service::Impl {
         if (t.strings) {
             if (lang != t.strings->language()) t.strings->load(lang, t.projectLanguage);
         }
-        if (t.ui) t.ui->setScale(g.uiScale);
+        if (t.ui) {
+            t.ui->setScale(g.uiScale);
+            t.ui->setTextScale(g.textScale);
+            t.ui->setReducedMotion(g.reducedMotion);
+            t.ui->setHighContrast(g.highContrast);
+            t.ui->setScreenReader(g.screenReader);
+        }
         if (t.feedback) t.feedback->setAccessibility(g.shakeScale, g.flashScale, g.hitStop);
         const ControlSettings& c = value.controls;
         if (t.actions) {
@@ -272,7 +283,9 @@ struct Service::Impl {
 
     // ---------------------------------------------------------------- Rows
 
-    bool shown(std::string_view path) const { // rows that would do nothing are left out
+    bool shown(const RowDef& def) const { // rows that would do nothing are left out
+        if (def.optional && !(t.strings && t.strings->has(std::string("settings.") + def.path))) return false;
+        const std::string_view path = def.path;
         if (path == "audio.output") return !outputPresets().empty();
         if (path == "gameplay.voiceLanguage") return voices().size() > 1;
 #if MEALKIT_HAS_AUDIO
@@ -286,7 +299,7 @@ struct Service::Impl {
         rows.clear();
         auto add = [&](const RowDef* defs, size_t n) {
             for (size_t i = 0; i < n; ++i)
-                if (shown(defs[i].path)) rows.push_back({defs[i], -1, 0});
+                if (shown(defs[i])) rows.push_back({defs[i], -1, 0});
         };
         switch (kShownTabs[tab]) {
         case 0: add(kDisplayRows, std::size(kDisplayRows)); break;
@@ -522,8 +535,8 @@ struct Service::Impl {
             f32 x = r.def.min + row.value01 * (r.def.max - r.def.min);
             if (r.def.step > 0) x = r.def.min + std::round((x - r.def.min) / r.def.step) * r.def.step;
             *static_cast<f32*>(data) = std::clamp(x, r.def.min, r.def.max);
-            // UI scale only changes the number while dragging and applies on release (applying immediately would move the slider under the mouse and flicker)
-            if (dragging && std::string_view(r.def.path) == "gameplay.uiScale") return;
+            // UI scale and text size only change the number while dragging and apply on release (applying immediately would move the slider under the mouse and flicker)
+            if (dragging && (std::string_view(r.def.path) == "gameplay.uiScale" || std::string_view(r.def.path) == "gameplay.textScale")) return;
         }
         change();
     }
