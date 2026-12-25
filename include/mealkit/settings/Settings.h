@@ -92,6 +92,12 @@ MEALKIT_STRUCT(ControlSettings) {
 MEALKIT_STRUCT(GameplaySettings) {
     MEALKIT_FIELD(std::string, language, {}, "Language (empty is the project default)");
     MEALKIT_FIELD(f32, uiScale, 1.0f, "Interface scale");
+    // Accessibility of the game's screens (ui::System). The standard settings screen has a row for each one the game has a text for
+    // ("settings.gameplay.textScale" ... in its string tables)
+    MEALKIT_FIELD(f32, textScale, 1.0f, "Text size");
+    MEALKIT_FIELD(bool, reducedMotion, false, "Less motion in menus");
+    MEALKIT_FIELD(bool, highContrast, false, "High contrast");
+    MEALKIT_FIELD(bool, screenReader, false, "Read menus aloud");
     MEALKIT_FIELD(bool, subtitles, true, "Subtitles");
     // Accessibility: reduce or turn off the feedback table's shake/flash (screen color)/hitstop (view only, unrelated to the simulation)
     MEALKIT_FIELD(f32, shakeScale, 1.0f, "Screen shake");

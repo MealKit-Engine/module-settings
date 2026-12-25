@@ -3,11 +3,11 @@
 @format module 1
 type engine
 name settings
-version 0.2.1
+version 0.2.2
 engine 0.9
 kind view
 layer framework
-requires feedback 0.1 input 0.1 loc 0.1 render 0.1 ui 0.1
+requires feedback 0.1 input 0.1 loc 0.1 render 0.1 ui 0.3
 optional audio 0.1
 tags settings
 summary Player settings and the standard settings screen
