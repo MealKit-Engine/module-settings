@@ -26,6 +26,9 @@
 #include "mealkit/platform/Pack.h"
 #include "mealkit/platform/Paths.h"
 #if MEALKIT_TEST_UI
+#if MEALKIT_HAS_AUDIO
+#include "mealkit/audio/Audio.h"
+#endif
 #include "mealkit/loc/Strings.h"
 #include "mealkit/settings/Settings.h"
 #include "mealkit/ui/Document.h"
@@ -86,6 +89,219 @@ TEST_CASE(settings, settings_service) {
     }
     setProjectRoot(oldRoot);
 }
+
+// The output preset is saved and read back, and a file from before it or from a later version still loads
+TEST_CASE(settings, settings_audio_output) {
+    const std::string file = executableDirectory() + "/test_settings_output/settings.ini";
+    createDirectories(parentDirectory(file));
+    const auto read = [&] {
+        settings::Service s;
+        s.init({}, file);
+        return s.values();
+    };
+    TEST_CHECK(writeTextFile(file, "@format settings 1\naudio.master 0.5\naudio.muteUnfocused false\n")); // before it: none
+    TEST_CHECK(read().audio.output.empty() && read().audio.master == 0.5f && !read().audio.muteUnfocused);
+    for (const char* name : {"night", "Living room TV", ""}) {
+        {
+            settings::Service s;
+            s.init({}, file);
+            settings::Settings value = s.values();
+            value.audio.output = name;
+            s.set(value);
+        }
+        TEST_CHECK(read().audio.output == name && read().audio.master == 0.5f && read().voice.inputDevice.empty());
+    }
+    // A line this version doesn't know is skipped, the ones around it are read
+    TEST_CHECK(writeTextFile(file, "@format settings 1\naudio.output night\naudio.fromLater 3\ngameplay.subtitles false\n"));
+    TEST_CHECK(read().audio.output == "night" && !read().gameplay.subtitles);
+}
+
+// Surround and 3D sound for headphones are off until the player turns them on, also with a file from before them
+TEST_CASE(settings, settings_audio_speakers) {
+    const std::string file = executableDirectory() + "/test_settings_speakers/settings.ini";
+    createDirectories(parentDirectory(file));
+    TEST_CHECK(writeTextFile(file, "@format settings 1\naudio.master 0.5\n"));
+    settings::Service s;
+    s.init({}, file);
+    TEST_CHECK(!s.values().audio.surround && !s.values().audio.headphones && s.values().audio.master == 0.5f);
+    settings::Settings value = s.values();
+    value.audio.surround = value.audio.headphones = true;
+    s.set(value);
+    settings::Service again;
+    again.init({}, file);
+    TEST_CHECK(again.values().audio.surround && again.values().audio.headphones && again.values().audio.master == 0.5f);
+}
+
+#if MEALKIT_HAS_AUDIO && MEALKIT_TEST_FRONT
+// A change opens the device again and ends the sounds that play. Any other setting must not
+template <class Audio>
+void checkSpeakersApplied(Audio& audio) {
+    if constexpr (requires { audio.setSurround(true); }) {
+        TEST_CHECK(audio.init({4, true, true})); // no device
+        settings::Service s;
+        settings::Service::Targets t;
+        t.audio = &audio;
+        s.init(t, {});
+        TEST_CHECK(!audio.surround() && !audio.headphones());
+        settings::Settings value = s.values();
+        value.audio.surround = value.audio.headphones = true;
+        value.audio.sfx = 0.25f;
+        s.set(value);
+        TEST_CHECK(audio.surround() && audio.headphones() && audio.busVolume("sfx") == 0.25f);
+        audio.setSurround(false); // not by the player: it stays when something else changes
+        value.audio.sfx = 0.5f;
+        s.set(value);
+        TEST_CHECK(!audio.surround() && audio.busVolume("sfx") == 0.5f);
+    }
+}
+
+TEST_CASE(settings, settings_audio_speakers_applied) {
+    audio::Engine audio;
+    checkSpeakersApplied(audio);
+}
+
+// The preset reaches the audio engine, at the start and when it changes. Nothing to check with an audio module before output presets
+template <class Audio>
+void checkOutputApplied(Audio& audio) {
+    if constexpr (requires { audio.output(); }) {
+        const std::string file = executableDirectory() + "/test_settings_output/applied.ini";
+        createDirectories(parentDirectory(file));
+        TEST_CHECK(writeTextFile(file, "@format settings 1\naudio.output night\naudio.sfx 0.5\n"));
+        TEST_CHECK(audio.init({4, true, true})); // no device
+        settings::Service s;
+        settings::Service::Targets t;
+        t.audio = &audio;
+        s.init(t, file);
+        TEST_CHECK(audio.output() == "night" && audio.busVolume("sfx") == 0.5f);
+        settings::Settings value = s.values();
+        value.audio.output.clear();
+        s.set(value);
+        TEST_CHECK(audio.output().empty() && audio.busVolume("sfx") == 0.5f);
+        audio.setOutput("night"); // a tool or the game; another setting leaves it
+        value.audio.sfx = 0.25f;
+        s.set(value);
+        TEST_CHECK(audio.output() == "night" && audio.busVolume("sfx") == 0.25f);
+    }
+}
+
+TEST_CASE(settings, settings_audio_output_applied) {
+    audio::Engine audio;
+    checkOutputApplied(audio);
+}
+
+// A settings screen with only what the tests press: the tabs, and "next" on a row with choices
+constexpr const char* kRowsScreen =
+    "board settings 1000 1000\n"
+    "  frame tabs\n    size 1000 40\n    layout row\n    list tabs\n"
+    "    frame tab\n      size 100 40\n      button settings.tab\n    end\n  end\n"
+    "  frame rows\n    pos 0 50\n    size 1000 hug\n    layout column\n    list rows\n"
+    "    frame row\n      size 1000 40\n      frame next\n        size 40 40\n        visible isChoice\n"
+    "        button settings.next\n      end\n    end\n  end\n"
+    "end\n";
+
+// The language of the voices follows the text unless the player chose one. Its row needs recordings in two languages, and audio 0.1.10
+template <class Audio>
+void checkVoiceLanguage(Audio& audio, bool two) {
+    if constexpr (requires { audio.voiceLanguages(); }) {
+        TEST_CHECK(audio.init({4, true, true})); // no device
+        ui::System sys;
+        sys.init(nullptr, nullptr);
+        settings::Service s;
+        settings::Service::Targets t;
+        t.ui = &sys;
+        t.audio = &audio;
+        t.projectLanguage = "ko";
+        s.init(t, {});
+        TEST_CHECK(audio.language() == "ko");
+        settings::Settings value = s.values();
+        value.gameplay.language = "en";
+        s.set(value);
+        TEST_CHECK(audio.language() == "en" && audio.fallbackLanguage() == "ko");
+        value.gameplay.voiceLanguage = "fr"; // no folder (any more): as the text, and the choice is kept
+        s.set(value);
+        TEST_CHECK(audio.language() == "en" && s.values().gameplay.voiceLanguage == "fr");
+        value.gameplay.voiceLanguage.clear();
+        s.set(value);
+        s.open();
+        const auto press = [&](const char* node) {
+            sys.update({}, {0, 0, 1000, 1000}, 0.016);
+            sys.layout({0, 0, 1000, 1000});
+            const bool pressed = sys.press(1, node);
+            s.update(nullptr, 0.016);
+            return pressed;
+        };
+        TEST_CHECK(press("tab#4") && press("next#1")); // the second choice of this tab, after the language of the text
+        TEST_CHECK(s.values().gameplay.voiceLanguage == (two ? "en" : ""));
+        if (!two) return;
+        TEST_CHECK(press("next#1") && s.values().gameplay.voiceLanguage == "ko" && audio.language() == "ko");
+        TEST_CHECK(press("next#1") && s.values().gameplay.voiceLanguage.empty() && audio.language() == "en"); // round to "like the text"
+    }
+}
+
+TEST_CASE(settings, settings_voice_language) {
+    const std::string oldRoot = projectRoot();
+    for (const bool two : {false, true}) {
+        const std::string dir = executableDirectory() + (two ? "/test_settings_voices_two" : "/test_settings_voices_one");
+        createDirectories(dir + "/assets/ui");
+        createDirectories(dir + "/assets/voices/en");
+        if (two) createDirectories(dir + "/assets/voices/ko");
+        TEST_CHECK(writeTextFile(dir + "/assets/ui/settings.ui", kRowsScreen));
+        setProjectRoot(dir);
+        audio::Engine audio;
+        checkVoiceLanguage(audio, two);
+    }
+    setProjectRoot(oldRoot);
+}
+
+// The row on the audio tab: none first, then the presets of sounds.events. Without presets, or with an audio module before them, there is no row
+template <class Audio>
+void checkOutputRow(Audio& audio, bool presets) {
+    const std::string dir = projectRoot();
+    TEST_CHECK(writeTextFile(dir + "/assets/sounds.events", presets ? "@format audio-events 3\n\nsnapshot pause\n\nsnapshot tv\noutput true\n\nsnapshot night\noutput true\n"
+                                                                    : "@format audio-events 2\n\nsnapshot pause\n"));
+    TEST_CHECK(audio.init({4, true, true})); // no device
+    ui::System sys;
+    sys.init(nullptr, nullptr);
+    settings::Service s;
+    settings::Service::Targets t;
+    t.ui = &sys;
+    t.audio = &audio;
+    s.init(t, {});
+    s.open();
+    const auto press = [&](const char* node) {
+        sys.update({}, {0, 0, 1000, 1000}, 0.016);
+        sys.layout({0, 0, 1000, 1000});
+        const bool pressed = sys.press(1, node);
+        s.update(nullptr, 0.016);
+        return pressed;
+    };
+    TEST_CHECK(press("tab#1")); // the first choice of this tab is the output preset when there is one, the voice mode otherwise
+    bool row = false;
+    if constexpr (requires { audio.output(); }) {
+        row = presets;
+        if (row) {
+            TEST_CHECK(press("next") && s.values().audio.output == "tv" && audio.output() == "tv");
+            TEST_CHECK(press("next") && s.values().audio.output == "night" && audio.output() == "night");
+            TEST_CHECK(press("next") && s.values().audio.output.empty() && audio.output().empty()); // round to none
+        }
+    }
+    TEST_CHECK(s.values().voice.mode == settings::Settings{}.voice.mode);
+    if (!row) TEST_CHECK(press("next") && s.values().audio.output.empty() && s.values().voice.mode != settings::Settings{}.voice.mode);
+}
+
+TEST_CASE(settings, settings_audio_output_row) {
+    const std::string oldRoot = projectRoot();
+    const std::string dir = executableDirectory() + "/test_settings_output_row";
+    createDirectories(dir + "/assets/ui");
+    TEST_CHECK(writeTextFile(dir + "/assets/ui/settings.ui", kRowsScreen));
+    setProjectRoot(dir);
+    for (const bool presets : {true, false}) {
+        audio::Engine audio;
+        checkOutputRow(audio, presets);
+    }
+    setProjectRoot(oldRoot);
+}
+#endif
 
 // The accessibility rows appear when the game has a text for them, and reach the UI
 TEST_CASE(settings, settings_accessibility) {

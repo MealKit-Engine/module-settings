@@ -69,6 +69,12 @@ MEALKIT_STRUCT(AudioSettings) {
     MEALKIT_FIELD(f32, ui, 1.0f, "Interface volume");
     MEALKIT_FIELD(f32, voice, 1.0f, "Voice volume");
     MEALKIT_FIELD(bool, muteUnfocused, true, "Mute when the window is in the background");
+    // Applied like the volumes (audio 0.1.6 on; an older engine only keeps it). The standard settings screen has a row for it when the project has
+    // output presets (audio::Engine::outputs())
+    MEALKIT_FIELD(std::string, output, {}, "Output preset, a snapshot of sounds.events (headphones, TV, night; empty is none)");
+    // Audio 0.1.9 on. A change of surround opens the sound device again; the row for headphones is only there when the game has a spatializer
+    MEALKIT_FIELD(bool, surround, false, "Surround (5.1 or 7.1 when the device has it; off is stereo)");
+    MEALKIT_FIELD(bool, headphones, false, "3D sound for headphones (HRTF)");
 };
 
 MEALKIT_ENUM(VoiceModeSetting, u8, Off, PushToTalk, Activation); // voice::TalkMode order
@@ -92,6 +98,8 @@ MEALKIT_STRUCT(ControlSettings) {
 MEALKIT_STRUCT(GameplaySettings) {
     MEALKIT_FIELD(std::string, language, {}, "Language (empty is the project default)");
     MEALKIT_FIELD(f32, uiScale, 1.0f, "Interface scale");
+    // Audio 0.1.10 on. The standard settings screen has a row for it when assets/voices/ has two languages or more
+    MEALKIT_FIELD(std::string, voiceLanguage, {}, "Voice language (empty follows the text)");
     // Accessibility of the game's screens (ui::System). The standard settings screen has a row for each one the game has a text for
     // ("settings.gameplay.textScale" ... in its string tables)
     MEALKIT_FIELD(f32, textScale, 1.0f, "Text size");
