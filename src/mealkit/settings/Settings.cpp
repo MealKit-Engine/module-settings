@@ -10,6 +10,7 @@
 #include "mealkit/loc/Strings.h"
 #include "mealkit/platform/Input.h"
 #include "mealkit/platform/Paths.h"
+#include "mealkit/platform/Speech.h"
 #include "mealkit/platform/Window.h"
 #include "mealkit/render/Renderer.h"
 #include "mealkit/ui/Ui.h"
@@ -73,6 +74,10 @@ const RowDef kDisplayRows[] = {
     {"display.fpsLimit", RowKind::Choice},
     {"display.renderScale", RowKind::Slider, 0.5f, 1.0f, 0.05f, true},
     {"display.preset", RowKind::Choice},
+    {"display.hdr", RowKind::Toggle, 0, 1, 0, false, true}, // the four only while the display has HDR on, the last three only with it on
+    {"display.hdrPaperWhite", RowKind::Slider, 80.0f, 500.0f, 10.0f, false, true},
+    {"display.hdrPeak", RowKind::Slider, 0.0f, 4000.0f, 100.0f, false, true},
+    {"display.hdrUi", RowKind::Slider, 0.5f, 1.5f, 0.05f, true, true},
     {"display.fov", RowKind::Slider, 50.0f, 110.0f, 1.0f},
     {"display.brightness", RowKind::Slider, 0.5f, 1.5f, 0.05f, true},
     {"display.bloom", RowKind::Toggle},
@@ -105,6 +110,8 @@ const RowDef kGameplayRows[] = {
     {"gameplay.reducedMotion", RowKind::Toggle, 0, 1, 0, false, true},
     {"gameplay.highContrast", RowKind::Toggle, 0, 1, 0, false, true},
     {"gameplay.screenReader", RowKind::Toggle, 0, 1, 0, false, true},
+    {"gameplay.speechRate", RowKind::Slider, 0.5f, 3.0f, 0.1f, true, true}, // only with the voice on
+    {"gameplay.chatFilter", RowKind::Toggle, 0, 1, 0, false, true},
     {"gameplay.subtitles", RowKind::Toggle},
     {"gameplay.shakeScale", RowKind::Slider, 0.0f, 1.0f, 0.05f, true},
     {"gameplay.flashScale", RowKind::Slider, 0.0f, 1.0f, 0.05f, true},
@@ -210,6 +217,12 @@ struct Service::Impl {
             post.brightness = d.brightness;
             post.colorBlind = static_cast<render::ColorBlindMode>(value.gameplay.colorBlind);
             t.renderer->setPostOptions(post);
+            render::HdrOutput hdr; // not in editor play: the window is the editor's
+            hdr.on = d.hdr && t.window;
+            hdr.paperWhite = d.hdrPaperWhite;
+            hdr.uiWhite = d.hdrPaperWhite * d.hdrUi;
+            hdr.peak = d.hdrPeak;
+            if (t.window || force) t.renderer->setHdrOutput(hdr);
         }
         if (t.limiter) t.limiter->setTargetFps(static_cast<f64>(d.fpsLimit));
     }
@@ -251,6 +264,7 @@ struct Service::Impl {
             t.ui->setTextScale(g.textScale);
             t.ui->setReducedMotion(g.reducedMotion);
             t.ui->setHighContrast(g.highContrast);
+            t.ui->setSpeechRate(g.speechRate);
             t.ui->setScreenReader(g.screenReader);
         }
         if (t.feedback) t.feedback->setAccessibility(g.shakeScale, g.flashScale, g.hitStop);
@@ -286,6 +300,8 @@ struct Service::Impl {
     bool shown(const RowDef& def) const { // rows that would do nothing are left out
         if (def.optional && !(t.strings && t.strings->has(std::string("settings.") + def.path))) return false;
         const std::string_view path = def.path;
+        if (path.starts_with("display.hdr")) return t.window && t.renderer && t.renderer->hdrAvailable() && (path == "display.hdr" || value.display.hdr);
+        if (path == "gameplay.speechRate") return value.gameplay.screenReader;
         if (path == "audio.output") return !outputPresets().empty();
         if (path == "gameplay.voiceLanguage") return voices().size() > 1;
 #if MEALKIT_HAS_AUDIO
@@ -512,6 +528,7 @@ struct Service::Impl {
                 else if (r.def.step >= 1.0f) std::snprintf(buf, sizeof(buf), "%.0f", x);
                 else std::snprintf(buf, sizeof(buf), "%.2f", x);
                 row.value = buf;
+                if (x == 0.0f && std::string_view(r.def.path) == "display.hdrPeak") row.value = label("settings.display.hdrPeak.auto", "0");
             }
             if (row.isChoice) {
                 const std::vector<std::string> list = choices(r);
@@ -539,6 +556,8 @@ struct Service::Impl {
             if (dragging && (std::string_view(r.def.path) == "gameplay.uiScale" || std::string_view(r.def.path) == "gameplay.textScale")) return;
         }
         change();
+        // Switches with rows of their own
+        if (field == "on" && (std::string_view(r.def.path) == "display.hdr" || std::string_view(r.def.path) == "gameplay.screenReader")) buildRows();
     }
 
     void resetTab() {
@@ -551,6 +570,7 @@ struct Service::Impl {
         default: resetKeys(); break;
         }
         change();
+        buildRows();
     }
 
     void startRebind(i32 action, u32 slot) {
@@ -637,6 +657,11 @@ void Service::init(const Targets& targets, const std::string& filePath) {
     }
     m->applied = m->value;
     m->apply(true);
+    // Somebody who has a screen reader on would not find the switch. Only in a game that offers it, so that it can be switched off again
+    if (!filePath.empty() && !fileExists(filePath) && targets.strings && targets.strings->has("settings.gameplay.screenReader") && systemScreenReader()) {
+        m->value.gameplay.screenReader = true;
+        m->apply(false);
+    }
 }
 
 const Settings& Service::values() const { return m->value; }

@@ -58,6 +58,12 @@ MEALKIT_STRUCT(DisplaySettings) {
     MEALKIT_FIELD(bool, antiAliasing, true, "Anti-aliasing (FXAA)");
     MEALKIT_FIELD(bool, filmGrain, true, "Film grain");
     MEALKIT_FIELD(bool, chromaticAberration, true, "Chromatic aberration");
+    // HDR output (render::HdrOutput), used while the display under the window has HDR on. The standard settings screen has the rows then, in a game with
+    // the texts for them ("settings.display.hdr" ...)
+    MEALKIT_FIELD(bool, hdr, false, "HDR output");
+    MEALKIT_FIELD(f32, hdrPaperWhite, 200.0f, "HDR: brightness of white (nits)");
+    MEALKIT_FIELD(f32, hdrPeak, 0.0f, "HDR: brightest highlights (nits, 0 is what the display says)");
+    MEALKIT_FIELD(f32, hdrUi, 1.0f, "HDR: brightness of the interface (1 is as white)");
 };
 
 MEALKIT_ENUM(ColorBlindSetting, u8, Off, Protanopia, Deuteranopia, Tritanopia); // render::ColorBlindMode order
@@ -105,7 +111,10 @@ MEALKIT_STRUCT(GameplaySettings) {
     MEALKIT_FIELD(f32, textScale, 1.0f, "Text size");
     MEALKIT_FIELD(bool, reducedMotion, false, "Less motion in menus");
     MEALKIT_FIELD(bool, highContrast, false, "High contrast");
+    // Starts on when the player's system has a screen reader running (Service::init without a settings file, in a game with the text for the row)
     MEALKIT_FIELD(bool, screenReader, false, "Read menus aloud");
+    MEALKIT_FIELD(f32, speechRate, 1.0f, "Speed of the voice");
+    MEALKIT_FIELD(bool, chatFilter, true, "Hide bad words in chat and names");
     MEALKIT_FIELD(bool, subtitles, true, "Subtitles");
     // Accessibility: reduce or turn off the feedback table's shake/flash (screen color)/hitstop (view only, unrelated to the simulation)
     MEALKIT_FIELD(f32, shakeScale, 1.0f, "Screen shake");
