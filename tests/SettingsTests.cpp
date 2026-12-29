@@ -116,6 +116,26 @@ TEST_CASE(settings, settings_audio_output) {
     TEST_CHECK(read().audio.output == "night" && !read().gameplay.subtitles);
 }
 
+// HDR, the voice's speed and the chat filter: a file from before them gives the defaults
+TEST_CASE(settings, settings_new_rows) {
+    const std::string file = executableDirectory() + "/test_settings_rows/settings.ini";
+    createDirectories(parentDirectory(file));
+    TEST_CHECK(writeTextFile(file, "@format settings 1\naudio.master 0.5\n"));
+    settings::Service s;
+    s.init({}, file);
+    const settings::Settings& before = s.values(); // a file from before them
+    TEST_CHECK(!before.display.hdr && before.display.hdrPaperWhite == 200.0f && before.gameplay.chatFilter && before.gameplay.speechRate == 1.0f);
+    settings::Settings value = before;
+    value.display.hdr = true;
+    value.display.hdrPeak = 1000.0f;
+    value.gameplay.chatFilter = false;
+    value.gameplay.speechRate = 1.5f;
+    s.set(value);
+    settings::Service again;
+    again.init({}, file);
+    TEST_CHECK(again.values().display.hdr && again.values().display.hdrPeak == 1000.0f && !again.values().gameplay.chatFilter && again.values().gameplay.speechRate == 1.5f);
+}
+
 // Surround and 3D sound for headphones are off until the player turns them on, also with a file from before them
 TEST_CASE(settings, settings_audio_speakers) {
     const std::string file = executableDirectory() + "/test_settings_speakers/settings.ini";
