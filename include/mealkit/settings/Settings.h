@@ -102,7 +102,7 @@ MEALKIT_STRUCT(ControlSettings) {
 };
 
 MEALKIT_STRUCT(GameplaySettings) {
-    MEALKIT_FIELD(std::string, language, {}, "Language (empty is the project default)");
+    MEALKIT_FIELD(std::string, language, {}, "Language (empty follows the player's system)");
     MEALKIT_FIELD(f32, uiScale, 1.0f, "Interface scale");
     // Audio 0.1.10 on. The standard settings screen has a row for it when assets/voices/ has two languages or more
     MEALKIT_FIELD(std::string, voiceLanguage, {}, "Voice language (empty follows the text)");
@@ -149,7 +149,8 @@ public:
         loc::Strings* strings = nullptr;
         ui::System* ui = nullptr;
         input::Actions* actions = nullptr;
-        std::string projectLanguage = "ko";
+        std::string projectLanguage = "ko"; // texts missing in the shown language come from here
+        std::string startLanguage;          // shown while the player picked none (0.3.1, empty: projectLanguage)
         bool lockQuality = false; // the project locks the graphics preset at High (ProjectSettings::qualityLock)
     };
 

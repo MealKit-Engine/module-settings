@@ -227,6 +227,8 @@ struct Service::Impl {
         if (t.limiter) t.limiter->setTargetFps(static_cast<f64>(d.fpsLimit));
     }
 
+    const std::string& startLanguage() const { return t.startLanguage.empty() ? t.projectLanguage : t.startLanguage; }
+
     void apply(bool force) {
         applyDisplay(force);
 #if MEALKIT_HAS_AUDIO
@@ -244,7 +246,7 @@ struct Service::Impl {
         }
 #endif
         const GameplaySettings& g = value.gameplay;
-        const std::string lang = g.language.empty() ? t.projectLanguage : g.language;
+        const std::string lang = g.language.empty() ? startLanguage() : g.language;
 #if MEALKIT_HAS_AUDIO
         std::string voice = lang;
         if (t.audio && !g.voiceLanguage.empty()) { // a saved language whose folder is gone stays saved, and is as the text meanwhile
@@ -417,7 +419,7 @@ struct Service::Impl {
         if (path == "gameplay.language") {
             if (!t.strings) return 0;
             const std::vector<std::string> langs = t.strings->languages();
-            const std::string cur = value.gameplay.language.empty() ? t.projectLanguage : value.gameplay.language;
+            const std::string cur = value.gameplay.language.empty() ? startLanguage() : value.gameplay.language;
             for (size_t i = 0; i < langs.size(); ++i)
                 if (langs[i] == cur) return static_cast<int>(i);
             return 0;
