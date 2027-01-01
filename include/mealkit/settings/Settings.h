@@ -99,6 +99,9 @@ MEALKIT_STRUCT(ControlSettings) {
     MEALKIT_FIELD(bool, padInvertY, false, "Invert gamepad Y");
     // Accessibility: bindings marked `hold` in input.bindings switch on/off with a press instead of being held
     MEALKIT_FIELD(bool, toggleHolds, false, "Toggle instead of holding buttons");
+    // How strong the gamepad rumbles, 0 is off (view only: feedback::Player::setRumbleScale). The standard settings screen has the row when the game has
+    // a "settings.controls.padRumble" text or its feedback table rumbles
+    MEALKIT_FIELD(f32, padRumble, 1.0f, "Gamepad rumble");
 };
 
 MEALKIT_STRUCT(GameplaySettings) {

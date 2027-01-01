@@ -101,6 +101,7 @@ const RowDef kControlRows[] = {
     {"controls.padSensitivity", RowKind::Slider, 0.1f, 3.0f, 0.05f},
     {"controls.padInvertY", RowKind::Toggle},
     {"controls.toggleHolds", RowKind::Toggle},
+    {"controls.padRumble", RowKind::Slider, 0.0f, 1.0f, 0.05f, true},
 };
 const RowDef kGameplayRows[] = {
     {"gameplay.language", RowKind::Choice},
@@ -161,6 +162,17 @@ bool hasSpatializer(const Audio& audio) {
     else return false;
 }
 #endif
+
+// Gamepad rumble came with feedback 0.9.2
+template <class Feedback>
+void setRumble(Feedback& feedback, f32 scale) {
+    if constexpr (requires { feedback.setRumbleScale(scale); }) feedback.setRumbleScale(scale);
+}
+template <class Feedback>
+bool usesRumble(const Feedback& feedback) {
+    if constexpr (requires { feedback.usesRumble(); }) return feedback.usesRumble();
+    else return false;
+}
 
 struct Row {
     RowDef def;
@@ -269,7 +281,10 @@ struct Service::Impl {
             t.ui->setSpeechRate(g.speechRate);
             t.ui->setScreenReader(g.screenReader);
         }
-        if (t.feedback) t.feedback->setAccessibility(g.shakeScale, g.flashScale, g.hitStop);
+        if (t.feedback) {
+            t.feedback->setAccessibility(g.shakeScale, g.flashScale, g.hitStop);
+            setRumble(*t.feedback, value.controls.padRumble);
+        }
         const ControlSettings& c = value.controls;
         if (t.actions) {
             t.actions->setLookSettings(c.mouseSensitivity, c.padSensitivity, c.invertY, c.padInvertY);
@@ -302,6 +317,8 @@ struct Service::Impl {
     bool shown(const RowDef& def) const { // rows that would do nothing are left out
         if (def.optional && !(t.strings && t.strings->has(std::string("settings.") + def.path))) return false;
         const std::string_view path = def.path;
+        if (path == "controls.padRumble") // also where nothing rumbles yet but the game has the text
+            return (t.strings && t.strings->has("settings.controls.padRumble")) || (t.feedback && usesRumble(*t.feedback));
         if (path.starts_with("display.hdr")) return t.window && t.renderer && t.renderer->hdrAvailable() && (path == "display.hdr" || value.display.hdr);
         if (path == "gameplay.speechRate") return value.gameplay.screenReader;
         if (path == "audio.output") return !outputPresets().empty();
@@ -519,6 +536,7 @@ struct Service::Impl {
                 continue;
             }
             row.label = str(std::string("settings.") + r.def.path);
+            if (std::string_view(r.def.path) == "controls.padRumble") row.label = label("settings.controls.padRumble", "Gamepad rumble"); // an older game
             const reflect::ValueInfo* v = nullptr;
             void* data = nullptr;
             if (row.isToggle && resolve(r.def.path, v, data)) row.on = *static_cast<bool*>(data);
